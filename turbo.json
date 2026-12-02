@@ -36,7 +36,8 @@
       "outputs": [
         ".next/**",
         "!.next/cache/**",
-        "!.next/dev/**"
+        "!.next/dev/**",
+        "dist/**"
       ],
       "env": [
         "DATABASE_URL",
