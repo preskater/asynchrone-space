@@ -26,6 +26,8 @@ SHA-256 hash is stored.
 | `tasks:read`    | `GET /tasks`                                |
 | `tasks:write`   | `POST /tasks`, `PATCH /tasks/{id}`          |
 
+The public API also exposes clients, contacts, deals, employees and files; their scopes and endpoints are in [public-api.md](./public-api.md).
+
 `GET /token` needs no scope: any valid token can describe itself.
 
 ## Endpoints
@@ -42,7 +44,7 @@ Cookies are ignored.
 | `POST`  | `/tasks`             | `tasks:write`   | Returns `201`; `Idempotency-Key` supported                |
 | `PATCH` | `/tasks/{taskId}`    | `tasks:write`   | Omitted fields are unchanged; `Idempotency-Key` supported |
 
-Responses are `{ "data": … }`; lists are `{ "data": [ … ], "nextCursor": null }`.
+Responses are `{ "data": …, "meta": { "requestId": … } }`. Lists add `meta.nextCursor` (a string on the next page, `null` on the last) and `meta.hasMore`; pass it back as the `cursor` query parameter. Lists default to 50 rows and cap at 100 per page.
 Tasks carry their native key (`AB-123`) and a `url` to the projects app.
 
 ```bash
@@ -58,7 +60,7 @@ curl -s https://copilot.asynchrone.space/api/v1/tasks \
 ```
 
 A task created through the API never opens an issue in the project's connected
-repository unless the body sets `"createIssue": true`.
+repository unless the body sets `"createIssue": true` (the default is `false`).
 
 ### Errors
 
