@@ -36,7 +36,7 @@ export interface Member {
 export interface TokenInfo {
   prefix: string
   scopes: string[]
-  expiresAt: string
+  expiresAt: string | null
   user: { id: string; name: string; email: string }
   organization: { id: string; name: string; slug: string }
 }
@@ -63,7 +63,7 @@ export interface Context {
 export const USAGE = `asynchrone — Asynchrone Space from the terminal
 
 Usage:
-  asynchrone auth login --token <asy_…> [--api-url <url>]
+  asynchrone auth login --token <async_…> [--api-url <url>]
   asynchrone auth status
   asynchrone projects list
   asynchrone labels list [--project <id|name>]
@@ -80,7 +80,7 @@ Usage:
       [--due <YYYY-MM-DD|none>] [--dry-run]
 
 Global options:
-  --token <asy_…>     Overrides ASYNCHRONE_TOKEN and the config file
+  --token <async_…>   Overrides ASYNCHRONE_TOKEN and the config file
   --api-url <url>     Overrides ASYNCHRONE_API_URL (default https://copilot.asynchrone.space)
   --json              Machine-readable output
   -h, --help          This help
@@ -112,7 +112,7 @@ function print(ctx: Context, value: unknown, lines: () => string[]) {
 }
 
 async function projects(ctx: Context) {
-  return ctx.client.request<Project[]>("GET", "/projects")
+  return ctx.client.list<Project>("/projects")
 }
 
 /** An exact id wins; otherwise a case-insensitive name must match one project. */
@@ -137,7 +137,7 @@ async function resolveAssignee(ctx: Context, ref: string) {
     return (await ctx.client.request<TokenInfo>("GET", "/token")).user.id
   }
   if (!ref.includes("@")) return ref
-  const members = await ctx.client.request<Member[]>("GET", "/members")
+  const members = await ctx.client.list<Member>("/members")
   const member = members.find(
     (item) => item.email.toLowerCase() === ref.toLowerCase()
   )
@@ -167,7 +167,7 @@ async function authLogin(
   ctx: Context,
   values: { token?: string; "api-url"?: string }
 ) {
-  if (!values.token) invalid("auth login needs --token <asy_…>.")
+  if (!values.token) invalid("auth login needs --token <async_…>.")
   const info = await ctx.client.request<TokenInfo>("GET", "/token")
   const file = configPath(ctx.env)
   const stored = await readConfig(file)
@@ -186,7 +186,7 @@ async function authStatus(ctx: Context) {
   const info = await ctx.client.request<TokenInfo>("GET", "/token")
   print(ctx, { ...info, tokenSource: ctx.tokenSource }, () => [
     `${info.user.name} <${info.user.email}> in ${info.organization.name} (${info.organization.slug})`,
-    `Token ${info.prefix} from ${ctx.tokenSource ?? "unknown"}, expires ${info.expiresAt.slice(0, 10)}`,
+    `Token ${info.prefix} from ${ctx.tokenSource ?? "unknown"}, expires ${info.expiresAt ? info.expiresAt.slice(0, 10) : "never"}`,
     `Scopes: ${info.scopes.join(", ")}`,
   ])
 }
@@ -215,8 +215,7 @@ async function tasksList(ctx: Context, args: string[]) {
     ? await resolveAssignee(ctx, values.assignee)
     : undefined
   const tasks = (
-    await ctx.client.request<Task[]>(
-      "GET",
+    await ctx.client.list<Task>(
       `/tasks?projectId=${encodeURIComponent(project.id)}`
     )
   ).filter(
@@ -331,8 +330,7 @@ async function tasksUpdate(ctx: Context, args: string[]) {
       invalid(`To update ${ref} by its key, also pass --project <id|name>.`)
     }
     const project = await resolveProject(ctx, values.project)
-    const tasks = await ctx.client.request<Task[]>(
-      "GET",
+    const tasks = await ctx.client.list<Task>(
       `/tasks?projectId=${encodeURIComponent(project.id)}`
     )
     taskId =
@@ -412,7 +410,7 @@ export async function run(
       )
     }
     case "members list": {
-      const members = await ctx.client.request<Member[]>("GET", "/members")
+      const members = await ctx.client.list<Member>("/members")
       return print(ctx, members, () =>
         members.map(
           (member) =>

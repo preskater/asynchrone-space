@@ -37,6 +37,7 @@ const project = {
   repository: null,
   _count: { tasks: 0 },
   createdAt: new Date("2026-11-01T10:00:00Z"),
+  updatedAt: new Date("2026-11-01T10:00:00Z"),
   dueDate: null,
 }
 
@@ -58,6 +59,7 @@ const createdTask = {
   externalPrNumber: null,
   externalPrUrl: null,
   createdAt: new Date("2026-11-01T10:01:00Z"),
+  updatedAt: new Date("2026-11-01T10:01:00Z"),
   subtasks: [],
   comments: [],
   labels: [],
@@ -65,6 +67,10 @@ const createdTask = {
 
 function fakeRepository() {
   return {
+    create: vi.fn(async () => project),
+    update: vi.fn(async () => project),
+    setMembers: vi.fn(async () => undefined),
+    setLabels: vi.fn(async () => undefined),
     findById: vi.fn(async () => project),
     listTasks: vi.fn(async () => []),
     createTask: vi.fn(async () => createdTask),
@@ -81,15 +87,28 @@ function fakeRepository() {
   }
 }
 
+const directoryEntries = [USER, "user_assignee"].map((userId) => ({
+  userId,
+  name: userId,
+  email: `${userId}@example.com`,
+  role: "member" as const,
+  roles: ["member" as const],
+  clientId: null,
+}))
+
 function ports(
   overrides: Partial<ProjectServicePorts> = {}
 ): ProjectServicePorts {
   return {
     audit: vi.fn(async () => undefined),
     notify: vi.fn(async () => undefined),
+    emitEvent: vi.fn(async () => undefined),
     directory: {
-      list: vi.fn(async () => []),
-      find: vi.fn(async () => null),
+      list: vi.fn(async () => directoryEntries),
+      find: vi.fn(
+        async (_organizationId: string, userId: string) =>
+          directoryEntries.find((entry) => entry.userId === userId) ?? null
+      ),
       findByEmail: vi.fn(async () => null),
       countOwners: vi.fn(async () => 0),
       add: vi.fn(async () => ({
@@ -222,6 +241,54 @@ describe("ProjectService task authorization", () => {
       expect.objectContaining({ organizationId: ORG, userId: USER }),
       expect.objectContaining({ action: "task.created" })
     )
+  })
+
+  it("rejects a member of another organization before writing", async () => {
+    const { projectService } = service(repo)
+
+    await expect(
+      projectService.create(context("member"), {
+        name: "Website",
+        memberIds: [USER, "user_foreign"],
+      })
+    ).rejects.toMatchObject({
+      status: 422,
+      details: { memberIds: ["user_foreign"] },
+    })
+    expect(repo.create).not.toHaveBeenCalled()
+  })
+
+  it("rejects an assignee who is not a workspace member", async () => {
+    const { projectService } = service(repo)
+
+    await expect(
+      projectService.createTask(context("member"), {
+        ...taskInput,
+        assigneeId: "user_missing",
+      })
+    ).rejects.toMatchObject({
+      status: 422,
+      details: { assigneeId: "user_missing" },
+    })
+    expect(repo.createTask).not.toHaveBeenCalled()
+  })
+
+  it("rejects a label of another organization before writing", async () => {
+    repo.listLabels.mockResolvedValue([
+      { id: "label_own", name: "Bug", color: "red" },
+    ] as never)
+    const { projectService } = service(repo)
+
+    await expect(
+      projectService.createTask(context("member"), {
+        ...taskInput,
+        labelIds: ["label_own", "label_foreign"],
+      })
+    ).rejects.toMatchObject({
+      status: 422,
+      details: { labelIds: ["label_foreign"] },
+    })
+    expect(repo.createTask).not.toHaveBeenCalled()
   })
 
   it("keeps a task local when issue creation is opted out", async () => {

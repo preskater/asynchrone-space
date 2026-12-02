@@ -12,11 +12,12 @@ export interface ApiClientOptions {
 export class ApiClient {
   constructor(private readonly options: ApiClientOptions) {}
 
-  async request<T>(
+  /** One page: `{ data, meta }` exactly as the API returns it. */
+  async requestPage<T>(
     method: "GET" | "POST" | "PATCH",
     path: string,
     init: { body?: unknown; idempotencyKey?: string } = {}
-  ): Promise<T> {
+  ): Promise<{ data: T; meta?: { nextCursor?: string | null } }> {
     if (!this.options.token) {
       throw new CliError(
         "No API token. Pass --token, set ASYNCHRONE_TOKEN or run `asynchrone auth login --token …`.",
@@ -49,6 +50,7 @@ export class ApiClient {
 
     const payload = (await response.json().catch(() => null)) as {
       data?: T
+      meta?: { nextCursor?: string | null }
       error?: { code?: string; message?: string }
     } | null
     if (!response.ok) {
@@ -68,6 +70,32 @@ export class ApiClient {
         code
       )
     }
-    return payload?.data as T
+    return { data: payload?.data as T, meta: payload?.meta }
+  }
+
+  async request<T>(
+    method: "GET" | "POST" | "PATCH",
+    path: string,
+    init: { body?: unknown; idempotencyKey?: string } = {}
+  ): Promise<T> {
+    return (await this.requestPage<T>(method, path, init)).data
+  }
+
+  /** Every page of a list endpoint, following `meta.nextCursor`. */
+  async list<T>(path: string): Promise<T[]> {
+    const items: T[] = []
+    let cursor: string | null = null
+    do {
+      const query = new URLSearchParams({ limit: "100" })
+      if (cursor) query.set("cursor", cursor)
+      const separator = path.includes("?") ? "&" : "?"
+      const page = await this.requestPage<T[]>(
+        "GET",
+        `${path}${separator}${query}`
+      )
+      items.push(...page.data)
+      cursor = page.meta?.nextCursor ?? null
+    } while (cursor)
+    return items
   }
 }

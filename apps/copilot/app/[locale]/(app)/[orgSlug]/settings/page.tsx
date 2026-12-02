@@ -6,6 +6,9 @@ import type { CheckoutReturn } from "@/components/billing/billing-panel"
 import { DataExportCard } from "@/components/organization/data-export-card"
 import { ExternalCollaborators } from "@/components/organization/external-collaborators"
 import { OrganizationSettings } from "@/components/organization/organization-settings"
+import { ApiTokensCard } from "@/components/settings/developers/api-tokens-card"
+import { WebhookDeliveriesCard } from "@/components/settings/developers/webhook-deliveries-card"
+import { WebhookSubscriptionsCard } from "@/components/settings/developers/webhook-subscriptions-card"
 import { TrialCard } from "@/components/trial/trial-card"
 
 import { can } from "@workspace/core/roles"
@@ -15,6 +18,8 @@ import { guestService, listShareableProjects } from "@/lib/guests"
 import { getOrganizationEntitlements } from "@/lib/organization/entitlements"
 import { getDeletionScheduledAt } from "@/lib/organization/deletion-service"
 import { getTwoFactorPolicy } from "@/lib/organization/two-factor-policy"
+import { listApiTokens } from "@/lib/public-api"
+import { listWebhookDeliveries, listWebhookSubscriptions } from "@/lib/webhooks"
 
 function checkoutFrom(
   params: Record<string, string | string[] | undefined>
@@ -34,12 +39,24 @@ export default async function SettingsPage({
   const t = await getTranslations("AppPages")
   const checkout = checkoutFrom(await searchParams)
   const ctx = await getOptionalRequestContext()
-  const [deletionScheduledAt, twoFactorPolicy] = ctx
+  const canManageApi = Boolean(ctx && can(ctx, "member:manage"))
+  const [
+    deletionScheduledAt,
+    twoFactorPolicy,
+    apiTokens,
+    webhookSubscriptions,
+    webhookDeliveries,
+  ] = ctx
     ? await Promise.all([
         getDeletionScheduledAt(ctx.organizationId),
         getTwoFactorPolicy(ctx),
+        canManageApi ? listApiTokens(ctx) : Promise.resolve([]),
+        canManageApi ? listWebhookSubscriptions(ctx) : Promise.resolve([]),
+        canManageApi
+          ? listWebhookDeliveries(ctx, { limit: 20 })
+          : Promise.resolve({ items: [], nextCursor: null }),
       ])
-    : [null, null]
+    : [null, null, [], [], { items: [], nextCursor: null }]
   // External collaborators: owners and admins only (ADR 0041).
   let guestsCard: React.ReactNode = null
   if (ctx && can(ctx, "member:manage")) {
@@ -76,6 +93,18 @@ export default async function SettingsPage({
         deletionScheduledAt={deletionScheduledAt}
         twoFactorPolicy={twoFactorPolicy}
         exportCard={<DataExportCard />}
+        developersCard={
+          canManageApi ? (
+            <div className="flex flex-col gap-4">
+              <ApiTokensCard tokens={apiTokens} />
+              <WebhookSubscriptionsCard subscriptions={webhookSubscriptions} />
+              <WebhookDeliveriesCard
+                subscriptions={webhookSubscriptions}
+                initial={webhookDeliveries}
+              />
+            </div>
+          ) : undefined
+        }
         guestsCard={guestsCard}
         calendarsUrl={appOrigin("calendars")}
       />

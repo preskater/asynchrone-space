@@ -68,3 +68,4 @@ collection.
 | [0041](0041-project-scoped-external-collaborators.md)                      | accepted | Project-scoped external collaborators, resolved from a grant                 |
 | [0042](0042-personal-access-tokens-and-a-versioned-task-api.md)            | accepted | Personal access tokens and a versioned task API served by Copilot            |
 | [0043](0043-push-change-hints-over-sse-and-listen-notify.md)              | accepted | Push change hints over SSE and PostgreSQL LISTEN/NOTIFY                      |
+| [0044](0044-expose-a-versioned-public-rest-api.md)                         | accepted | Expose a versioned public REST API with outbound webhooks                    |

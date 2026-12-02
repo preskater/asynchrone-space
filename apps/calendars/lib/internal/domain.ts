@@ -26,6 +26,7 @@ function requestContext(context: DelegatedContext): RequestContext {
     userEmail: context.userEmail,
     organizationId: context.organizationId,
     roles: rolesFrom(context),
+    actor: context.actor ?? undefined,
   }
 }
 

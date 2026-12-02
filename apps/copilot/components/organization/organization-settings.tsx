@@ -6,7 +6,6 @@ import { useLocale, useTranslations } from "next-intl"
 import { Building2Icon, MailIcon, UsersIcon } from "lucide-react"
 
 import { AuditLogPanel } from "@/components/audit/audit-log-panel"
-import { ApiTokensPanel } from "@/components/organization/api-tokens-panel"
 import { DashboardEmpty } from "@/components/dashboard-empty"
 import {
   BillingPanel,
@@ -67,6 +66,7 @@ export function OrganizationSettings({
   deletionScheduledAt,
   twoFactorPolicy,
   exportCard,
+  developersCard,
   guestsCard,
   calendarsUrl,
 }: {
@@ -76,12 +76,15 @@ export function OrganizationSettings({
   twoFactorPolicy: TwoFactorPolicy | null
   /** Server-rendered, owner-only data export card for the General tab. */
   exportCard?: React.ReactNode
+  /** Server-rendered API token and webhook cards; absent for members. */
+  developersCard?: React.ReactNode
   /** Server-rendered external collaborators section (owners and admins). */
   guestsCard?: React.ReactNode
   /** Origin of the calendars app, which owns the meeting settings (#161). */
   calendarsUrl: string
 }) {
   const t = useTranslations("Org")
+  const tApi = useTranslations("Api")
   const tAudit = useTranslations("Audit")
   const tAppearance = useTranslations("Appearance")
   const tMeetings = useTranslations("MeetingRequests")
@@ -97,7 +100,7 @@ export function OrganizationSettings({
         (tab !== "appearance" || permissions.can("appearance:update")) &&
         (tab !== "invitations" || permissions.can("member:manage")) &&
         (tab !== "audit" || permissions.can("audit:read")) &&
-        (tab !== "developers" || permissions.can("workspace:read"))
+        (tab !== "developers" || Boolean(developersCard))
     )
   )
   const searchParams = useSearchParams()
@@ -187,7 +190,7 @@ export function OrganizationSettings({
           <TabsTrigger value="audit">{tAudit("tab")}</TabsTrigger>
         ) : null}
         {visibleTabs.has("developers") ? (
-          <TabsTrigger value="developers">{t("apiTokens.tab")}</TabsTrigger>
+          <TabsTrigger value="developers">{tApi("title")}</TabsTrigger>
         ) : null}
         <TabsTrigger value="danger">{t("dangerZone")}</TabsTrigger>
       </TabsList>
@@ -306,12 +309,7 @@ export function OrganizationSettings({
       ) : null}
 
       {visibleTabs.has("developers") ? (
-        <TabsContent value="developers">
-          <ApiTokensPanel
-            currentUserId={currentUserId ?? ""}
-            showOwner={permissions.can("member:manage")}
-          />
-        </TabsContent>
+        <TabsContent value="developers">{developersCard}</TabsContent>
       ) : null}
 
       <TabsContent value="danger">

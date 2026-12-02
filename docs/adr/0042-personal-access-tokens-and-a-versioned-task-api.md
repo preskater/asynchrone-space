@@ -1,6 +1,6 @@
 # 0042. Personal access tokens and a versioned task API served by Copilot
 
-- Status: accepted
+- Status: accepted; token storage, format and authentication superseded by ADR 0044
 - Date: 2026-11-12
 - Deciders: platform
 - Issue: #133 (developer slice of #96)

@@ -13,7 +13,7 @@ import {
 } from "./fixtures"
 
 /**
- * Personal access tokens and `/api/v1` (#133, ADR 0042): a token created in
+ * Personal access tokens and `/api/v1` (ADR 0044): a token created in
  * Settings → Developers reaches the projects app through Copilot's delegated
  * call, is limited by its scopes, cannot see another organization, is named in
  * the projects audit row and stops working once revoked.
@@ -57,7 +57,7 @@ async function createToken(
   page: Page,
   organizationSlug: string,
   name: string,
-  extraScopes: string[]
+  scopeLabels: string[]
 ) {
   await page.goto(
     `${E2E_COPILOT_URL}/en/${organizationSlug}/settings?tab=developers`
@@ -65,12 +65,12 @@ async function createToken(
   await page.getByRole("button", { name: "Create token" }).click()
   const dialog = page.getByRole("dialog")
   await dialog.getByLabel("Name").fill(name)
-  for (const scope of extraScopes) {
-    await dialog.getByRole("checkbox", { name: new RegExp(scope) }).check()
+  for (const label of scopeLabels) {
+    await dialog.getByRole("checkbox", { name: label }).check()
   }
-  await dialog.getByRole("button", { name: "Create token" }).click()
-  const secret = await dialog.locator("#api-token-secret").inputValue()
-  expect(secret).toMatch(/^asy_[a-z0-9]{8}_[A-Za-z0-9_-]{43}$/)
+  await dialog.getByRole("button", { name: "Create", exact: true }).click()
+  const secret = await dialog.getByLabel("Copy your new token").inputValue()
+  expect(secret).toMatch(/^async_[A-Za-z0-9_-]{43}$/)
   await dialog.getByRole("button", { name: "Done" }).click()
   return { secret, prefix: secret.slice(0, 12) }
 }
@@ -86,11 +86,12 @@ test("a personal access token drives /api/v1 within its scope and organization",
     page,
     account.organizationSlug,
     "read only",
-    []
+    ["Read projects"]
   )
   const ci = await createToken(page, account.organizationSlug, "ci", [
-    "projects:read",
-    "tasks:write",
+    "Read projects",
+    "Read tasks",
+    "Create and update tasks",
   ])
 
   // A cookie-free client, like curl or the CLI.
@@ -111,7 +112,7 @@ test("a personal access token drives /api/v1 within its scope and organization",
     data: { projectId: project.id, title: "Should not exist" },
   })
   expect(refused.status()).toBe(403)
-  expect((await refused.json()).error.code).toBe("token_scope_missing")
+  expect((await refused.json()).error.code).toBe("insufficient_scope")
 
   // Creating twice with one key yields one task with a native identifier.
   const body = {
@@ -124,9 +125,6 @@ test("a personal access token drives /api/v1 within its scope and organization",
   expect(created.status(), await created.text()).toBe(201)
   const task = (await created.json()).data
   expect(task.identifier).toMatch(/^[A-Z]+-\d+$/)
-  expect(task.url).toBe(
-    `${E2E_PROJECTS_URL}/en/${account.organizationSlug}/projects/${project.id}?task=${task.id}`
-  )
   const retried = await api.post("/api/v1/tasks", { headers, data: body })
   expect((await retried.json()).data.id).toBe(task.id)
 
@@ -141,15 +139,22 @@ test("a personal access token drives /api/v1 within its scope and organization",
   )
   expect(titles).not.toContain("Should not exist")
 
-  // The projects app audits the change as the owner, naming the token.
-  const audit = await query<{ actorEmail: string; userAgent: string }>(
-    `select "actorEmail", "userAgent" from "auditLog" where "entityId" = $1 and action = 'task.created'`,
+  // The projects app audits the change with the token as the actor.
+  const audit = await query<{
+    actorId: string
+    actorName: string | null
+    actorEmail: string | null
+  }>(
+    `select "actorId", "actorName", "actorEmail" from "auditLog" where "entityId" = $1 and action = 'task.created'`,
     [task.id],
     "projects"
   )
   expect(audit).toHaveLength(1)
-  expect(audit[0]).toMatchObject({ actorEmail: account.email })
-  expect(audit[0]!.userAgent).toContain(`token ${ci.prefix}`)
+  expect(audit[0]!.actorId).toMatch(/^api-token:/)
+  expect(audit[0]).toMatchObject({
+    actorName: "ci",
+    actorEmail: account.email,
+  })
 
   // Revoking in the UI stops the token on the next request.
   await page.goto(
@@ -166,13 +171,13 @@ test("a personal access token drives /api/v1 within its scope and organization",
     headers: as(readOnly.secret),
   })
   expect(revoked.status()).toBe(401)
-  expect((await revoked.json()).error.code).toBe("token_revoked")
+  expect((await revoked.json()).error.code).toBe("revoked_token")
 
   // Another organization of the same owner stays out of reach of this token.
   const otherSlug = await createOrganization(page, "API e2e other")
   const other = await findOrganizationBySlug(otherSlug)
   const otherProject = await createProject(account, other.id)
-  const crossOrg = await api.get(`/api/v1/tasks?projectId=${otherProject.id}`, {
+  const crossOrg = await api.get(`/api/v1/projects/${otherProject.id}`, {
     headers: as(ci.secret),
   })
   expect(crossOrg.status()).toBe(404)

@@ -2,7 +2,7 @@
 
 Scripts, CI jobs and the `asynchrone` CLI call `/api/v1` on Copilot with a
 personal access token. Copilot checks the token, then forwards the call to the
-domain app that owns the data, exactly like an MCP tool (ADR 0042). The
+domain app that owns the data, exactly like an MCP tool (ADR 0042, token design superseded by ADR 0044). The
 contract is published as OpenAPI 3.1 at `GET /api/v1/openapi.json`.
 
 ## Tokens
@@ -13,7 +13,7 @@ SHA-256 hash is stored.
 - A token belongs to one member and one organization. It can never do more
   than its owner's **current** role: removing the member, banning the user or
   lowering the role takes effect on the next request.
-- Every token expires, 1 to 365 days after creation (default 90).
+- Tokens expire after 1 to 730 days, or never (the settings presets are 30, 90 and 365 days).
 - Any member manages their own tokens; admins and owners see and revoke every
   token of the organization. Creation and revocation are audited
   (`api_token.created`, `api_token.revoked`).
@@ -26,11 +26,13 @@ SHA-256 hash is stored.
 | `tasks:read`    | `GET /tasks`                                |
 | `tasks:write`   | `POST /tasks`, `PATCH /tasks/{id}`          |
 
+The public API also exposes clients, contacts, deals, employees and files; their scopes and endpoints are in [public-api.md](./public-api.md).
+
 `GET /token` needs no scope: any valid token can describe itself.
 
 ## Endpoints
 
-All paths are under `/api/v1` and take `Authorization: Bearer asy_…`.
+All paths are under `/api/v1` and take `Authorization: Bearer async_…`.
 Cookies are ignored.
 
 | Method  | Path                 | Scope           | Notes                                                     |
@@ -42,11 +44,11 @@ Cookies are ignored.
 | `POST`  | `/tasks`             | `tasks:write`   | Returns `201`; `Idempotency-Key` supported                |
 | `PATCH` | `/tasks/{taskId}`    | `tasks:write`   | Omitted fields are unchanged; `Idempotency-Key` supported |
 
-Responses are `{ "data": … }`; lists are `{ "data": [ … ], "nextCursor": null }`.
+Responses are `{ "data": …, "meta": { "requestId": … } }`. Lists add `meta.nextCursor` (a string on the next page, `null` on the last) and `meta.hasMore`; pass it back as the `cursor` query parameter. Lists default to 50 rows and cap at 100 per page.
 Tasks carry their native key (`AB-123`) and a `url` to the projects app.
 
 ```bash
-export ASYNCHRONE_TOKEN=asy_…
+export ASYNCHRONE_TOKEN=async_…
 curl -s https://copilot.asynchrone.space/api/v1/projects \
   -H "Authorization: Bearer $ASYNCHRONE_TOKEN"
 
@@ -58,7 +60,7 @@ curl -s https://copilot.asynchrone.space/api/v1/tasks \
 ```
 
 A task created through the API never opens an issue in the project's connected
-repository unless the body sets `"createIssue": true`.
+repository unless the body sets `"createIssue": true` (the default is `false`).
 
 ### Errors
 
@@ -66,10 +68,12 @@ Errors are `{ "error": { "code", "message", "params", "details" } }`.
 
 | Status | Code                         | Meaning                                            |
 | ------ | ---------------------------- | -------------------------------------------------- |
-| 401    | `token_invalid`              | Missing, malformed or unknown token                |
-| 401    | `token_expired`              | Past its expiry date                               |
-| 401    | `token_revoked`              | Revoked, or its owner left the organization        |
-| 403    | `token_scope_missing`        | The token lacks the route's scope                  |
+| 401    | `missing_token`              | No bearer token was sent                          |
+| 401    | `invalid_token`              | Malformed or unknown token                         |
+| 401    | `expired_token`              | Past its expiry date                               |
+| 401    | `revoked_token`              | Revoked, or its owner left the organization        |
+| 403    | `insufficient_scope`         | The token lacks the route's scope                  |
+| 403    | `organization_mismatch`      | The organization header names another organization |
 | 403    | `upgrade_required`           | The plan has no API access                         |
 | 403    | `forbidden`, `role_cannot_…` | The owner's role forbids the action                |
 | 404    | `not_found`                  | Unknown id, including another organization's       |
@@ -83,9 +87,11 @@ shared by every Copilot replica (`rateLimit` table) and fails closed.
 
 ### Audit
 
-The domain app records the change as usual, with the token owner as actor. Its
-`userAgent` column reads `asynchrone-api (token asy_xxxxxxxx) <client>`, so an
-audit reviewer can tell API changes from the UI and find the token.
+The domain app records the change as usual, with the token as the actor
+(`actorId` is `api-token:<id>`, `actorName` is the token name and `actorEmail`
+is the creator's email). Project and task routes also send
+`asynchrone-api (token <prefix>) <client>` as the user agent, so an audit
+reviewer can tell API changes from the UI and find the token.
 
 ## CLI
 
@@ -98,7 +104,7 @@ node packages/cli/dist/bin.js --help
 ```
 
 ```bash
-asynchrone auth login --token asy_… [--api-url http://localhost:3000]
+asynchrone auth login --token async_… [--api-url http://localhost:3000]
 asynchrone auth status
 asynchrone projects list
 asynchrone labels list --project "Website Redesign"

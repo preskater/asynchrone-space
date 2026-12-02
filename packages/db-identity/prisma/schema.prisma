@@ -136,8 +136,10 @@ model Organization {
   invoices     Invoice[]
   aiUsageEvents AiUsageEvent[]
   assistantConversations AssistantConversation[]
-  supportTickets SupportTicket[]
-  apiTokens     ApiToken[]
+  supportTickets       SupportTicket[]
+  apiTokens            ApiToken[]
+  webhookSubscriptions WebhookSubscription[]
+  webhookDeliveries    WebhookDelivery[]
 
   @@unique([slug])
   @@map("organization")
@@ -642,6 +644,76 @@ model AssistantMessage {
   @@map("assistantMessage")
 }
 
+model ApiToken {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  /// The member who created the token; the historical `userId` column.
+  createdById    String       @map("userId")
+  user           User         @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  name           String
+  /// First characters of the raw token, shown in settings to tell tokens apart.
+  prefix         String       @unique
+  /// SHA-256 hex of the raw token, stored in the historical `tokenHash` column.
+  hashedToken    String       @unique @map("tokenHash")
+  scopes         String[]
+  expiresAt      DateTime?
+  lastUsedAt     DateTime?
+  revokedAt      DateTime?
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, createdById])
+  @@map("apiToken")
+}
+
+model WebhookSubscription {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  url            String
+  /// AES-256-GCM encrypted signing secret (purpose `webhook-secret`).
+  secret         String
+  events         String[]
+  description    String?
+  active         Boolean      @default(true)
+  createdById    String
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  deletedAt      DateTime?
+  deliveries     WebhookDelivery[]
+
+  @@index([organizationId, createdAt])
+  @@map("webhookSubscription")
+}
+
+model WebhookDelivery {
+  id             String   @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  subscriptionId String
+  subscription   WebhookSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  eventId        String
+  eventType      String
+  payload        Json
+  url            String
+  /// pending | succeeded | failed
+  status         String   @default("pending")
+  attempts       Int      @default(0)
+  nextAttemptAt  DateTime @default(now())
+  lastStatusCode Int?
+  lastError      String?
+  replayCount    Int      @default(0)
+  createdAt      DateTime @default(now())
+  completedAt    DateTime?
+
+  @@unique([subscriptionId, eventId])
+  @@index([status, nextAttemptAt])
+  @@index([organizationId, createdAt])
+  @@index([createdAt])
+  @@map("webhookDelivery")
+}
+
 model RateLimit {
   id          String @id @default(cuid())
   key         String @unique
@@ -820,26 +892,6 @@ model SupportTicket {
   @@index([status, createdAt])
   @@index([organizationId, createdAt])
   @@map("supportTicket")
-}
-
-model ApiToken {
-  id             String       @id @default(cuid())
-  organizationId String
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  userId         String
-  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  name           String
-  /// "asy_xxxxxxxx": public, used for lookup, display and audit rows.
-  prefix         String       @unique
-  tokenHash      String
-  scopes         String[]
-  expiresAt      DateTime
-  lastUsedAt     DateTime?
-  revokedAt      DateTime?
-  createdAt      DateTime     @default(now())
-
-  @@index([organizationId, userId])
-  @@map("apiToken")
 }
 
 model AuditLog {

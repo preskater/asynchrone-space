@@ -54,6 +54,7 @@ import type {
   Task,
   TaskCustomFieldValue,
   TaskCustomFieldValues,
+  TaskSummary,
   TaskTemplate,
   TaskTemplateField,
   TaskTemplateFieldType,
@@ -109,6 +110,43 @@ export class ProjectService {
     private readonly db: ProjectDb,
     private readonly ports: ProjectServicePorts
   ) {}
+
+  /** Labels are organization rows: an unknown or foreign id is a client error. */
+  private async assertLabels(ctx: RequestContext, labelIds?: string[]) {
+    if (!labelIds?.length) return
+    const known = new Set(
+      (await this.repo.listLabels(ctx.organizationId)).map((label) => label.id)
+    )
+    const unknown = [...new Set(labelIds)].filter((id) => !known.has(id))
+    if (unknown.length > 0) {
+      throw new ValidationError("Unknown label.", { labelIds: unknown })
+    }
+  }
+
+  /** Members live in the identity database: check the directory, not the FK. */
+  private async assertMembers(ctx: RequestContext, memberIds?: string[]) {
+    if (!memberIds?.length) return
+    const known = new Set(
+      (await this.ports.directory.list(ctx.organizationId)).map(
+        (member) => member.userId
+      )
+    )
+    const unknown = [...new Set(memberIds)].filter((id) => !known.has(id))
+    if (unknown.length > 0) {
+      throw new ValidationError("Unknown member.", { memberIds: unknown })
+    }
+  }
+
+  private async assertAssignee(ctx: RequestContext, assigneeId?: string | null) {
+    if (typeof assigneeId !== "string") return
+    const member = await this.ports.directory.find(
+      ctx.organizationId,
+      assigneeId
+    )
+    if (!member || member.clientId) {
+      throw new ValidationError("Unknown assignee.", { assigneeId })
+    }
+  }
 
   private canWrite(ctx: RequestContext) {
     if (can(ctx, "project:write")) return
@@ -300,6 +338,7 @@ export class ProjectService {
       startDate: iso(row.startDate) ?? null,
       endDate: iso(row.endDate) ?? null,
       createdAt: requiredIso(row.createdAt),
+      updatedAt: requiredIso(row.updatedAt),
       dueDate: iso(row.dueDate),
     }
   }
@@ -324,6 +363,7 @@ export class ProjectService {
       externalPrNumber: row.externalPrNumber ?? undefined,
       externalPrUrl: row.externalPrUrl ?? undefined,
       createdAt: requiredIso(row.createdAt),
+      updatedAt: requiredIso(row.updatedAt),
       subtasks: row.subtasks.map((subtask): Subtask => ({
         id: subtask.id,
         title: subtask.title,
@@ -467,6 +507,8 @@ export class ProjectService {
     input: CreateProjectInput
   ): Promise<Project> {
     this.canWrite(ctx)
+    await this.assertLabels(ctx, input.labelIds)
+    await this.assertMembers(ctx, input.memberIds)
     const row = await this.repo.create(ctx.organizationId, {
       name: input.name,
       description: input.description,
@@ -482,6 +524,7 @@ export class ProjectService {
       entityLabel: project.name,
       after: projectSnapshot(project),
     })
+    await this.ports.emitEvent(ctx, { type: "project.created", project })
     return project
   }
 
@@ -569,6 +612,8 @@ export class ProjectService {
   ): Promise<Project> {
     this.canWrite(ctx)
     const before = await this.get(ctx, id)
+    await this.assertLabels(ctx, input.labelIds)
+    await this.assertMembers(ctx, input.memberIds)
     await this.repo.update(id, {
       name: input.name,
       description: input.description,
@@ -593,6 +638,7 @@ export class ProjectService {
       before: projectSnapshot(before),
       after: projectSnapshot(project),
     })
+    await this.ports.emitEvent(ctx, { type: "project.updated", project })
     return project
   }
 
@@ -607,6 +653,7 @@ export class ProjectService {
       entityLabel: project.name,
       before: projectSnapshot(project),
     })
+    await this.ports.emitEvent(ctx, { type: "project.deleted", project })
     return { id }
   }
 
@@ -653,9 +700,76 @@ export class ProjectService {
     return this.mapTask(row)
   }
 
+  /** Keyset page of projects, newest first (`(createdAt, id)` descending). */
+  async listProjectsPage(
+    ctx: RequestContext,
+    input: PageInput = {}
+  ): Promise<Page<Project>> {
+    const limit = pageSize(input.limit)
+    const decoded = decodeCursor(input.cursor)
+    const after =
+      decoded && decoded[0] && decoded[1]
+        ? { createdAt: new Date(decoded[0]), id: decoded[1] }
+        : null
+    const rows = await this.repo.listProjectsPage(ctx.organizationId, {
+      after,
+      take: limit + 1,
+    })
+    const page = toPage(rows, limit, (row) =>
+      encodeCursor([row.createdAt.toISOString(), row.id])
+    )
+    return {
+      items: page.items.map((row) => this.mapProject(row)),
+      nextCursor: page.nextCursor,
+    }
+  }
+
+  /** Keyset page of tasks, newest first; `projectId` is always scoped. */
+  async listTasksPage(
+    ctx: RequestContext,
+    input: PageInput & { projectId: string; status?: string }
+  ): Promise<Page<TaskSummary>> {
+    await this.get(ctx, input.projectId)
+    const limit = pageSize(input.limit)
+    const decoded = decodeCursor(input.cursor)
+    const after =
+      decoded && decoded[0] && decoded[1]
+        ? { createdAt: new Date(decoded[0]), id: decoded[1] }
+        : null
+    const rows = await this.repo.listTasksPage(ctx.organizationId, {
+      projectId: input.projectId,
+      status: input.status,
+      after,
+      take: limit + 1,
+    })
+    const page = toPage(rows, limit, (row) =>
+      encodeCursor([row.createdAt.toISOString(), row.id])
+    )
+    return {
+      items: page.items.map((row): TaskSummary => ({
+        id: row.id,
+        identifier: row.identifier,
+        projectId: row.projectId,
+        title: row.title,
+        description: row.description ?? undefined,
+        status: row.status as TaskSummary["status"],
+        priority: row.priority as TaskSummary["priority"],
+        assigneeId: row.assigneeId ?? undefined,
+        labelIds: row.labels.map((label) => label.labelId),
+        dueDate: iso(row.dueDate),
+        endDate: iso(row.endDate),
+        createdAt: requiredIso(row.createdAt),
+        updatedAt: requiredIso(row.updatedAt),
+      })),
+      nextCursor: page.nextCursor,
+    }
+  }
+
   async createTask(ctx: RequestContext, input: CreateTaskInput): Promise<Task> {
     this.canWriteTasks(ctx)
     const project = await this.get(ctx, input.projectId)
+    await this.assertLabels(ctx, input.labelIds)
+    await this.assertAssignee(ctx, input.assigneeId)
     const existing = await this.repo.listTasks(
       ctx.organizationId,
       input.projectId
@@ -748,6 +862,7 @@ export class ProjectService {
       entityLabel: task.identifier,
       after: { projectId: task.projectId, ...taskSnapshot(task) },
     })
+    await this.ports.emitEvent(ctx, { type: "task.created", task })
     return task
   }
 
@@ -846,6 +961,8 @@ export class ProjectService {
     this.canWriteTasks(ctx)
     const existing = await this.repo.findTask(ctx.organizationId, id)
     if (!existing) throw new NotFoundError("Task")
+    await this.assertLabels(ctx, input.labelIds)
+    await this.assertAssignee(ctx, input.assigneeId)
     const titleChanged =
       input.title !== undefined && input.title !== existing.title
     const descriptionChanged =
@@ -928,6 +1045,7 @@ export class ProjectService {
       before: taskSnapshot(before),
       after: taskSnapshot(task),
     })
+    await this.ports.emitEvent(ctx, { type: "task.updated", task })
     return task
   }
 
@@ -960,13 +1078,16 @@ export class ProjectService {
       })
     }
     const fresh = await this.repo.findTask(ctx.organizationId, id)
-    return this.mapTask(fresh ?? existing)
+    const task = this.mapTask(fresh ?? existing)
+    await this.ports.emitEvent(ctx, { type: "task.updated", task })
+    return task
   }
 
   async removeTask(ctx: RequestContext, id: string): Promise<{ id: string }> {
     this.canWriteTasks(ctx)
     const existing = await this.repo.findTask(ctx.organizationId, id)
     if (!existing) throw new NotFoundError("Task")
+    const snapshot = this.mapTask(existing)
     // Close the issue first, otherwise the next sync would resurrect the
     // task; access errors abort the delete.
     await this.ports.repository.closeTaskIssue(ctx, id)
@@ -988,6 +1109,7 @@ export class ProjectService {
         status: existing.status,
       },
     })
+    await this.ports.emitEvent(ctx, { type: "task.deleted", task: snapshot })
     return { id }
   }
 

@@ -17,6 +17,7 @@ export type Entitlement =
   | "scim"
   | "granularPermissions"
   | "apiAccess"
+  | "apiRequestsPerMinute"
   | "requireTwoFactor"
   | "externalCollaborators"
 
@@ -30,6 +31,8 @@ export type Entitlements = {
   scim: boolean
   granularPermissions: boolean
   apiAccess: boolean
+  /** Public API requests allowed per token per minute (0 = API disabled). */
+  apiRequestsPerMinute: number
   /** Owners and admins may make two-factor authentication mandatory. */
   requireTwoFactor: boolean
   /** External collaborators per project (0 = not included). Guests never take a seat. */
@@ -52,6 +55,7 @@ const ENTITLEMENTS: Record<OrgPlan, Entitlements> = {
     scim: false,
     granularPermissions: false,
     apiAccess: true,
+    apiRequestsPerMinute: 60,
     requireTwoFactor: false,
     externalCollaborators: 0,
   },
@@ -65,6 +69,7 @@ const ENTITLEMENTS: Record<OrgPlan, Entitlements> = {
     scim: false,
     granularPermissions: true,
     apiAccess: true,
+    apiRequestsPerMinute: 300,
     requireTwoFactor: true,
     externalCollaborators: 5,
   },
@@ -77,6 +82,7 @@ const ENTITLEMENTS: Record<OrgPlan, Entitlements> = {
     scim: true,
     granularPermissions: true,
     apiAccess: true,
+    apiRequestsPerMinute: 1200,
     requireTwoFactor: true,
     externalCollaborators: Infinity,
   },

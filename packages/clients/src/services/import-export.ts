@@ -1,6 +1,6 @@
 import { toCsv } from "@workspace/core/csv"
-import type { RequestContext } from "@workspace/core/context"
-import { toDateKey } from "../dates"
+import { auditActorFields, type RequestContext } from "@workspace/core/context"
+import { toDateColumnKey, toDateKey } from "../dates"
 import type {
   ExportInput,
   ImportClientsInput,
@@ -128,8 +128,8 @@ export class ClientImportExportService extends ClientsServiceCore {
         row.amount,
         row.currency,
         row.probability,
-        row.expectedCloseDate ? toDateKey(row.expectedCloseDate) : "",
-        row.actualCloseDate ? toDateKey(row.actualCloseDate) : "",
+        row.expectedCloseDate ? toDateColumnKey(row.expectedCloseDate) : "",
+        row.actualCloseDate ? toDateColumnKey(row.actualCloseDate) : "",
         row.lossReason ?? "",
         row.ownerId ? (nameById.get(row.ownerId) ?? "") : "",
         toDateKey(row.createdAt),
@@ -207,7 +207,7 @@ export class ClientImportExportService extends ClientsServiceCore {
     await this.repo.createAudit([
       {
         organizationId: ctx.organizationId,
-        actorId: ctx.userId,
+        ...auditActorFields(ctx),
         action: "client.import",
         entityType: "client",
         entityId: "import",
@@ -284,7 +284,7 @@ export class ClientImportExportService extends ClientsServiceCore {
     await this.repo.createAudit([
       {
         organizationId: ctx.organizationId,
-        actorId: ctx.userId,
+        ...auditActorFields(ctx),
         action: "contact.import",
         entityType: "contact",
         entityId: "import",

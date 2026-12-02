@@ -1,6 +1,11 @@
 import { z } from "zod"
 
 import {
+  DomainPageInputSchema,
+  PublicCreateProjectSchema,
+  PublicCreateTaskSchema,
+  PublicUpdateProjectSchema,
+  PublicUpdateTaskSchema,
   guestContextAllowed,
   type DelegatedContext,
   type DomainCall,
@@ -13,6 +18,7 @@ import {
   createProjectSchema,
   createTaskSchema,
   moveTaskSchema,
+  updateProjectSchema,
   updateTaskSchema,
 } from "@workspace/projects/schemas"
 import { setUserRepositoryTokenSchema } from "@workspace/projects/integrations/schemas"
@@ -20,6 +26,8 @@ import { setUserRepositoryTokenSchema } from "@workspace/projects/integrations/s
 import { dispatchGuest } from "@/lib/internal/guest"
 import { repositoryIntegrationService } from "@/lib/integrations"
 import { projectService } from "@/lib/projects"
+
+import { publicProject, publicTask } from "./public-resources"
 import {
   createProjectMessage,
   listProjectMessages,
@@ -37,6 +45,7 @@ function requestContext(context: DelegatedContext): RequestContext {
     userEmail: context.userEmail,
     organizationId: context.organizationId,
     roles: rolesFrom(context),
+    actor: context.actor ?? undefined,
   }
 }
 
@@ -117,8 +126,51 @@ export async function dispatchDomain(
   switch (operation) {
     case "list-projects":
       return projectService.list(ctx)
+    case "list-projects-page": {
+      const page = await projectService.listProjectsPage(
+        ctx,
+        DomainPageInputSchema.parse(call.input)
+      )
+      const labels = await projectService.listLabels(ctx)
+      return {
+        items: page.items.map((project) => publicProject(project, labels)),
+        nextCursor: page.nextCursor,
+      }
+    }
     case "get-project":
       return projectService.get(ctx, projectIdInput.parse(call.input).projectId)
+    case "get-public-project":
+      return publicProject(
+        await projectService.get(
+          ctx,
+          projectIdInput.parse(call.input).projectId
+        ),
+        await projectService.listLabels(ctx)
+      )
+    case "public-create-project": {
+      const input = PublicCreateProjectSchema.parse(call.input)
+      return publicProject(
+        await projectService.create(ctx, createProjectSchema.parse(input)),
+        await projectService.listLabels(ctx)
+      )
+    }
+    case "public-update-project": {
+      const { projectId } = projectIdInput.parse(call.input)
+      const input = PublicUpdateProjectSchema.parse(call.input)
+      return publicProject(
+        await projectService.update(
+          ctx,
+          projectId,
+          updateProjectSchema.parse(input)
+        ),
+        await projectService.listLabels(ctx)
+      )
+    }
+    case "public-delete-project":
+      return projectService.remove(
+        ctx,
+        projectIdInput.parse(call.input).projectId
+      )
     case "list-calendar-tasks": {
       const { tasks } = await projectService.listWorkspace(ctx, {
         taskLimit: 500,
@@ -230,6 +282,40 @@ export async function dispatchDomain(
         ctx,
         projectIdInput.parse(call.input).projectId
       )
+    case "list-tasks-page": {
+      const input = DomainPageInputSchema.extend({
+        projectId: z.string().min(1),
+        status: z.string().min(1).optional(),
+      }).parse(call.input)
+      const page = await projectService.listTasksPage(ctx, input)
+      return {
+        items: page.items.map(publicTask),
+        nextCursor: page.nextCursor,
+      }
+    }
+    case "get-task":
+      return publicTask(
+        await projectService.getTask(ctx, taskInput.parse(call.input).taskId)
+      )
+    case "public-create-task": {
+      const input = PublicCreateTaskSchema.parse(call.input)
+      return publicTask(
+        await projectService.createTask(ctx, createTaskSchema.parse(input))
+      )
+    }
+    case "public-update-task": {
+      const { taskId } = taskInput.parse(call.input)
+      const input = PublicUpdateTaskSchema.parse(call.input)
+      return publicTask(
+        await projectService.updateTask(
+          ctx,
+          taskId,
+          updateTaskSchema.parse(input)
+        )
+      )
+    }
+    case "public-delete-task":
+      return projectService.removeTask(ctx, taskInput.parse(call.input).taskId)
     case "create-project":
       return projectService.create(ctx, createProjectSchema.parse(call.input))
     case "create-task":

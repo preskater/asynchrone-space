@@ -3,6 +3,7 @@ import "dotenv/config"
 import { readFileSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
 
+import { auth } from "../lib/auth"
 import { prisma } from "../lib/prisma"
 import {
   buildOAuthClientManifest,
@@ -23,9 +24,17 @@ import {
  * Rotate every client secret:
  *   ... -- --apply --rotate --write-env apps/copilot/.env.oauth
  *
- * The admin cookie belongs to a user allowed to use the server-only admin
- * client endpoints. Secrets are printed once or written to the opt-in env file;
- * they are never committed (`.env*` is gitignored).
+ * The admin cookie belongs to a `platform_admin` session. The admin client
+ * endpoints are SERVER_ONLY in Better Auth, so this script calls `auth.api`
+ * in-process instead of HTTP (the `/api/auth/admin/oauth2/*` URLs are 404 by
+ * design). Updating an existing client requires that session to own it, i.e.
+ * to have created it; otherwise the plugin only permits changing
+ * `client_credentials_scopes`. Local `http://localhost` redirect URIs are
+ * rejected for web clients, so provision local clients with the app e2e
+ * bootstraps instead.
+ *
+ * Secrets are printed once or written to the opt-in env file; they are never
+ * committed (`.env*` is gitignored).
  */
 
 interface Args {
@@ -54,21 +63,30 @@ function parseArgs(argv: string[]): Args {
   return args
 }
 
-function baseUrl(): string {
-  return (process.env.BETTER_AUTH_URL ?? "http://localhost:3000").replace(
-    /\/+$/,
-    ""
-  )
-}
-
 function cookie(): string {
   const value = process.env.OAUTH_ADMIN_COOKIE
   if (!value) {
     throw new Error(
-      "OAUTH_ADMIN_COOKIE is required for --apply. Use the Cookie header of an admin session."
+      "OAUTH_ADMIN_COOKIE is required for --apply. Use the Cookie header of a platform_admin session."
     )
   }
   return value
+}
+
+/** Better Auth throws `APIError { body, status }`; surface its description. */
+function describeError(error: unknown): string {
+  if (error && typeof error === "object") {
+    const body = (
+      error as { body?: { error_description?: string; message?: string } }
+    ).body
+    const message = (error as { message?: string }).message
+    const status =
+      (error as { statusCode?: number; status?: string }).statusCode ??
+      (error as { status?: string }).status
+    const detail = body?.error_description ?? body?.message ?? message
+    return detail || (status ? String(status) : String(error))
+  }
+  return String(error)
 }
 
 function createBody(entry: OAuthClientManifestEntry) {
@@ -100,38 +118,6 @@ function updateBody(entry: OAuthClientManifestEntry) {
   delete body.resources
   delete body.client_secret_expires_at
   return { client_id: entry.clientId, update: body }
-}
-
-async function request<T>(
-  path: string,
-  init: RequestInit & { cookie?: string }
-): Promise<T> {
-  const response = await fetch(`${baseUrl()}${path}`, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-      Cookie: init.cookie ?? cookie(),
-      ...(init.headers ?? {}),
-    },
-  })
-  const text = await response.text()
-  let body: unknown = null
-  try {
-    body = text ? JSON.parse(text) : null
-  } catch {
-    body = text
-  }
-  if (!response.ok) {
-    throw new Error(
-      `${init.method ?? "GET"} ${path} failed (${response.status}): ${
-        typeof body === "object" && body && "error_description" in body
-          ? String((body as { error_description: unknown }).error_description)
-          : text
-      }`
-    )
-  }
-  return body as T
 }
 
 function upsertEnvFile(path: string, values: Record<string, string>): void {
@@ -170,16 +156,17 @@ async function applyClient(
   rotate: boolean
 ): Promise<Record<string, string>> {
   const values: Record<string, string> = { [entry.clientIdEnv]: entry.clientId }
+  const headers = new Headers({ cookie: cookie() })
   const existing = await prisma.oauthClient.findUnique({
     where: { clientId: entry.clientId },
     select: { clientId: true },
   })
 
   if (!existing) {
-    const created = await request<{ client_secret?: string }>(
-      "/api/auth/admin/oauth2/create-client",
-      { method: "POST", body: JSON.stringify(createBody(entry)) }
-    )
+    const created = (await auth.api.adminCreateOAuthClient({
+      body: createBody(entry) as never,
+      headers,
+    })) as { client_secret?: string }
     if (!created.client_secret) {
       throw new Error(`${entry.clientId}: create returned no client secret`)
     }
@@ -188,9 +175,9 @@ async function applyClient(
     return values
   }
 
-  await request("/api/auth/admin/oauth2/update-client", {
-    method: "PATCH",
-    body: JSON.stringify(updateBody(entry)),
+  await auth.api.adminUpdateOAuthClient({
+    body: updateBody(entry) as never,
+    headers,
   })
   const links = await prisma.oauthClientResource.findMany({
     where: { clientId: entry.clientId },
@@ -199,20 +186,18 @@ async function applyClient(
   const linked = new Set(links.map((link) => link.resourceId))
   for (const resource of entry.resources) {
     if (linked.has(resource)) continue
-    await request(
-      `/api/auth/admin/oauth2/resources/${encodeURIComponent(
-        resource
-      )}/clients/${encodeURIComponent(entry.clientId)}`,
-      { method: "POST", body: "{}" }
-    )
+    await auth.api.adminLinkClientResource({
+      params: { identifier: resource, client_id: entry.clientId },
+      headers,
+    })
   }
   console.log(`updated ${entry.clientId}`)
 
   if (rotate) {
-    const rotated = await request<{ client_secret?: string }>(
-      "/api/auth/oauth2/client/rotate-secret",
-      { method: "POST", body: JSON.stringify({ client_id: entry.clientId }) }
-    )
+    const rotated = (await auth.api.rotateClientSecret({
+      body: { client_id: entry.clientId },
+      headers,
+    })) as { client_secret?: string }
     if (!rotated.client_secret) {
       throw new Error(`${entry.clientId}: rotation returned no client secret`)
     }
@@ -260,7 +245,7 @@ async function main(): Promise<void> {
 
 main()
   .catch((error) => {
-    console.error(error instanceof Error ? error.message : error)
+    console.error(describeError(error))
     process.exitCode = 1
   })
   .finally(async () => {
