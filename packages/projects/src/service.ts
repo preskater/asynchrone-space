@@ -123,6 +123,31 @@ export class ProjectService {
     }
   }
 
+  /** Members live in the identity database: check the directory, not the FK. */
+  private async assertMembers(ctx: RequestContext, memberIds?: string[]) {
+    if (!memberIds?.length) return
+    const known = new Set(
+      (await this.ports.directory.list(ctx.organizationId)).map(
+        (member) => member.userId
+      )
+    )
+    const unknown = [...new Set(memberIds)].filter((id) => !known.has(id))
+    if (unknown.length > 0) {
+      throw new ValidationError("Unknown member.", { memberIds: unknown })
+    }
+  }
+
+  private async assertAssignee(ctx: RequestContext, assigneeId?: string | null) {
+    if (typeof assigneeId !== "string") return
+    const member = await this.ports.directory.find(
+      ctx.organizationId,
+      assigneeId
+    )
+    if (!member || member.clientId) {
+      throw new ValidationError("Unknown assignee.", { assigneeId })
+    }
+  }
+
   private canWrite(ctx: RequestContext) {
     if (can(ctx, "project:write")) return
     throw new ForbiddenError("Your role cannot modify projects.", {
@@ -483,6 +508,7 @@ export class ProjectService {
   ): Promise<Project> {
     this.canWrite(ctx)
     await this.assertLabels(ctx, input.labelIds)
+    await this.assertMembers(ctx, input.memberIds)
     const row = await this.repo.create(ctx.organizationId, {
       name: input.name,
       description: input.description,
@@ -587,6 +613,7 @@ export class ProjectService {
     this.canWrite(ctx)
     const before = await this.get(ctx, id)
     await this.assertLabels(ctx, input.labelIds)
+    await this.assertMembers(ctx, input.memberIds)
     await this.repo.update(id, {
       name: input.name,
       description: input.description,
@@ -742,6 +769,7 @@ export class ProjectService {
     this.canWriteTasks(ctx)
     const project = await this.get(ctx, input.projectId)
     await this.assertLabels(ctx, input.labelIds)
+    await this.assertAssignee(ctx, input.assigneeId)
     const existing = await this.repo.listTasks(
       ctx.organizationId,
       input.projectId
@@ -934,6 +962,7 @@ export class ProjectService {
     const existing = await this.repo.findTask(ctx.organizationId, id)
     if (!existing) throw new NotFoundError("Task")
     await this.assertLabels(ctx, input.labelIds)
+    await this.assertAssignee(ctx, input.assigneeId)
     const titleChanged =
       input.title !== undefined && input.title !== existing.title
     const descriptionChanged =
