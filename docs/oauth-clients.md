@@ -33,7 +33,7 @@ Dry run (safe, no secrets, no DB writes):
 npm run oauth:clients --workspace=copilot
 ```
 
-Apply with an admin session cookie:
+Apply with a `platform_admin` session cookie:
 
 ```bash
 OAUTH_ADMIN_COOKIE="better-auth.session_token=..." \
@@ -41,15 +41,20 @@ BETTER_AUTH_URL="https://copilot.asynchrone.space" \
 npm run oauth:clients --workspace=copilot -- --apply --write-env apps/copilot/.env.oauth
 ```
 
-The script:
+The script runs in-process and calls `auth.api.admin*` (the admin client
+endpoints are `SERVER_ONLY` in Better Auth — the `/api/auth/admin/oauth2/*`
+HTTP paths do not exist and return 404). It:
 
 1. reads the manifest and existing `oauthClient` rows;
-2. creates missing clients through `/api/auth/admin/oauth2/create-client`;
-3. patches existing clients through `/api/auth/admin/oauth2/update-client`;
-4. links missing resources through
-   `/api/auth/admin/oauth2/resources/:identifier/clients/:client_id`;
+2. creates missing clients through `adminCreateOAuthClient`;
+3. patches existing clients through `adminUpdateOAuthClient` (the session must
+   own the client, i.e. have created it);
+4. links missing resources through `adminLinkClientResource`;
 5. writes `*_OAUTH_CLIENT_ID`/`*_OAUTH_CLIENT_SECRET` to the env file with mode
    `600`.
+
+Local `http://localhost` redirect URIs are rejected for web clients, so local
+clients are provisioned by each app's e2e bootstrap instead of this script.
 
 Without `--write-env`, the one-time secrets are printed to stdout. Never commit
 them; `.env*` is gitignored.
