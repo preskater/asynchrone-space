@@ -57,8 +57,8 @@ beforeEach(async () => {
   stderr = []
   dir = await mkdtemp(path.join(tmpdir(), "asynchrone-cli-"))
   routes = {
-    "GET /projects": { body: { data: [project] } },
-    "GET /members": {
+    "GET /projects?limit=100": { body: { data: [project] } },
+    "GET /members?limit=100": {
       body: {
         data: [
           {
@@ -81,7 +81,7 @@ beforeEach(async () => {
         },
       },
     },
-    "GET /tasks?projectId=proj_1": { body: { data: [task] } },
+    "GET /tasks?projectId=proj_1&limit=100": { body: { data: [task] } },
     "POST /tasks": { status: 201, body: { data: task } },
     "PATCH /tasks/task_1": { body: { data: { ...task, status: "done" } } },
   }
@@ -177,7 +177,7 @@ describe("exit codes", () => {
   })
 
   it("returns 3 with a hint for an expired token", async () => {
-    routes["GET /projects"] = {
+    routes["GET /projects?limit=100"] = {
       status: 401,
       body: {
         error: { code: "token_expired", message: "The API token has expired." },
@@ -189,7 +189,7 @@ describe("exit codes", () => {
   })
 
   it("returns 5 and the wait for a rate limit", async () => {
-    routes["GET /projects"] = {
+    routes["GET /projects?limit=100"] = {
       status: 429,
       body: { error: { code: "rate_limited", message: "Too many requests." } },
       headers: { "retry-after": "30" },
@@ -208,6 +208,19 @@ describe("exit codes", () => {
   it("returns 2 for an unknown option or command", async () => {
     expect(await cli(["tasks", "create", "--nope"])).toBe(EXIT.invalidInput)
     expect(await cli(["tasks", "explode"])).toBe(EXIT.invalidInput)
+  })
+
+  it("follows the next cursor across pages", async () => {
+    const second = { ...project, id: "proj_2", name: "Docs" }
+    routes["GET /projects?limit=100"] = {
+      body: { data: [project], meta: { nextCursor: "c1" } },
+    }
+    routes["GET /projects?limit=100&cursor=c1"] = {
+      body: { data: [second], meta: { nextCursor: null } },
+    }
+    expect(await cli(["projects", "list"])).toBe(EXIT.ok)
+    expect(out.join("\n")).toContain("Website")
+    expect(out.join("\n")).toContain("Docs")
   })
 })
 

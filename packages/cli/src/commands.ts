@@ -112,7 +112,7 @@ function print(ctx: Context, value: unknown, lines: () => string[]) {
 }
 
 async function projects(ctx: Context) {
-  return ctx.client.request<Project[]>("GET", "/projects")
+  return ctx.client.list<Project>("/projects")
 }
 
 /** An exact id wins; otherwise a case-insensitive name must match one project. */
@@ -137,7 +137,7 @@ async function resolveAssignee(ctx: Context, ref: string) {
     return (await ctx.client.request<TokenInfo>("GET", "/token")).user.id
   }
   if (!ref.includes("@")) return ref
-  const members = await ctx.client.request<Member[]>("GET", "/members")
+  const members = await ctx.client.list<Member>("/members")
   const member = members.find(
     (item) => item.email.toLowerCase() === ref.toLowerCase()
   )
@@ -215,8 +215,7 @@ async function tasksList(ctx: Context, args: string[]) {
     ? await resolveAssignee(ctx, values.assignee)
     : undefined
   const tasks = (
-    await ctx.client.request<Task[]>(
-      "GET",
+    await ctx.client.list<Task>(
       `/tasks?projectId=${encodeURIComponent(project.id)}`
     )
   ).filter(
@@ -331,8 +330,7 @@ async function tasksUpdate(ctx: Context, args: string[]) {
       invalid(`To update ${ref} by its key, also pass --project <id|name>.`)
     }
     const project = await resolveProject(ctx, values.project)
-    const tasks = await ctx.client.request<Task[]>(
-      "GET",
+    const tasks = await ctx.client.list<Task>(
       `/tasks?projectId=${encodeURIComponent(project.id)}`
     )
     taskId =
@@ -412,7 +410,7 @@ export async function run(
       )
     }
     case "members list": {
-      const members = await ctx.client.request<Member[]>("GET", "/members")
+      const members = await ctx.client.list<Member>("/members")
       return print(ctx, members, () =>
         members.map(
           (member) =>
