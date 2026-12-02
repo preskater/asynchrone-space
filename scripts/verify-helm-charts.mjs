@@ -188,6 +188,17 @@ check(
   "the apex routes /api/v1 to Copilot"
 )
 
+const ingresses = documents(rendered).filter((doc) => kind(doc) === "Ingress")
+check(
+  ingresses.length >= APPS.length &&
+    ingresses.every(
+      (doc) =>
+        doc.includes("if ($request_method = TRACE)") &&
+        doc.includes("return 405;")
+    ),
+  "every ingress rejects TRACE with 405"
+)
+
 check(
   rendered.includes('BETTER_AUTH_URL: "https://copilot.asynchrone.space"') &&
     rendered.includes(

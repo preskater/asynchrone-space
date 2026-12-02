@@ -261,6 +261,15 @@ certificates:
 A dedicated apex Ingress route sends `/api/v1` to Copilot, so the public REST
 API lives on `asynchrone.space` without an API subdomain (ADR 0044).
 
+Every Ingress rejects the `TRACE` method with `405` through an ingress-nginx
+`configuration-snippet` in the generic chart. Next.js throws on `TRACE` before
+any application code runs (it would be a 500); blocking it at the edge keeps
+security scans clean. Snippet annotations must be allowed on the controller
+(`controller.allowSnippetAnnotations=true` / `allow-snippet-annotations:
+"true"`), which the staging `server-snippet`s already require. If your
+controller forbids snippets, override the annotation and block `TRACE` at the
+WAF instead.
+
 Every Ingress references the matching Secret: landing, Copilot and the control
 tower use `asynchrone-space-tls`; the six domain apps use
 `asynchrone-space-domain-tls`. `www.asynchrone.space` is an explicit landing

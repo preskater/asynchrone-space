@@ -18,6 +18,11 @@ metadata:
     nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
     # File downloads stream through Copilot; buffering would double memory.
     nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    # Next.js rejects TRACE before app code runs; answer 405 at the edge.
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_method = TRACE) {
+        return 405;
+      }
 spec:
   ingressClassName: {{ .Values.landing.ingress.className | default "nginx" }}
   tls:

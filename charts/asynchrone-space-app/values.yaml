@@ -76,7 +76,13 @@ service:
 ingress:
   enabled: false
   className: nginx
-  annotations: {}
+  annotations:
+    # Next.js rejects TRACE before any app code runs (500); answer 405 at the
+    # edge. Requires ingress-nginx snippet annotations to be allowed.
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_method = TRACE) {
+        return 405;
+      }
     # nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
     # nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
     # nginx.ingress.kubernetes.io/proxy-body-size: "8m"
