@@ -46,6 +46,8 @@ export type PublicUpdateProject = z.infer<typeof PublicUpdateProjectSchema>
 export const PublicCreateTaskSchema = z.object({
   projectId: z.string().min(1),
   title: z.string().trim().min(1).max(240),
+  /** Opens an issue in the connected repository; off unless requested. */
+  createIssue: z.boolean().default(false),
   description: text(5000).optional(),
   status: z.enum(PUBLIC_TASK_STATUSES).optional(),
   priority: z.enum(PUBLIC_TASK_PRIORITIES).optional(),

@@ -1500,6 +1500,10 @@
                     "minLength": 1,
                     "maxLength": 240
                   },
+                  "createIssue": {
+                    "default": false,
+                    "type": "boolean"
+                  },
                   "description": {
                     "type": "string",
                     "maxLength": 5000

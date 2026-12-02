@@ -31,6 +31,20 @@ describe("public project inputs", () => {
 })
 
 describe("public task inputs", () => {
+  it("opens a repository issue only when the body asks for it", () => {
+    expect(
+      PublicCreateTaskSchema.parse({ projectId: "p1", title: "Ship" })
+        .createIssue
+    ).toBe(false)
+    expect(
+      PublicCreateTaskSchema.parse({
+        projectId: "p1",
+        title: "Ship",
+        createIssue: true,
+      }).createIssue
+    ).toBe(true)
+  })
+
   it("requires the project on create", () => {
     expect(PublicCreateTaskSchema.safeParse({ title: "Ship" }).success).toBe(
       false
