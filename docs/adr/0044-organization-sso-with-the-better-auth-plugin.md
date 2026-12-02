@@ -39,7 +39,11 @@ Option 3. Better Auth moves to 1.7.22, the plugin's minimum.
   hosts (`isPublicHttpsUrl`), and register the endpoints with `skipDiscovery`.
 - **Domains are proven with DNS.** A TXT record
   `_asynchrone-space-verification-<providerId>.<domain>` must hold the token
-  before `/sign-in/sso` routes anyone to the provider.
+  before `/sign-in/sso` routes anyone to the provider. The record proves control,
+  not exclusivity, and `ssoProvider.domain` is only indexed, so saving or
+  verifying a domain another organization already verified is refused
+  (`sso_domain_taken`): routing and `requiresSso` both resolve a provider by
+  domain and would otherwise pick arbitrarily.
 - **Auto-join.** A verified domain's users join the organization as `member`
   on their first SSO sign-in. The plugin inserts the member directly, so its
   `getRole` callback checks the plan's seat limit and writes the audit row
@@ -49,18 +53,24 @@ Option 3. Better Auth moves to 1.7.22, the plugin's minimum.
   ends: a user whose email is on an enforced, verified, still-entitled domain
   gets `SSO_REQUIRED` unless the session comes from an SSO callback or an
   impersonation handoff. Owners of that organization keep password + 2FA as
-  break-glass, so a broken identity provider cannot lock everyone out.
+  break-glass, so a broken identity provider cannot lock everyone out. Because
+  the hook only guards new sessions, turning enforcement on also deletes every
+  non-owner member's sessions and revokes their OAuth grants.
 - **Downgrades.** Losing the entitlement stops enforcement without rewriting
   the setting; admins can always turn it off and remove the provider.
 
 ## Consequences
 
 - An admin can configure Okta, Entra ID, Google Workspace or any SAML/OIDC IdP
-  from Settings → Members, prove the domain and require SSO.
-- The OIDC client secret is stored in `ssoProvider.oidcConfig` as the plugin
-  writes it, protected like the rest of the identity database (at-rest
-  encryption, no secret in responses). Field-level encryption would need a
-  plugin hook that does not exist yet.
+  from Settings → Members, prove the domain and require SSO. The operational
+  view — including the domain-exclusivity rule, what enforcement does to
+  existing sessions and how the IdP secret is stored — is `docs/sso.md`.
+- The OIDC client secret is stored unencrypted inside `ssoProvider.oidcConfig`
+  as the plugin writes it; only API responses strip it. Anything that can read
+  the identity database (a backup, a read-only replica) can therefore read a
+  customer's IdP secret. Field-level encryption would need a plugin hook that
+  does not exist yet, so backups must be treated as secret material until it
+  does.
 - Discovery accepts only public HTTPS issuers; an internal IdP needs its
   endpoints allowlisted deliberately.
 - SCIM provisioning, group mapping and IdP-initiated logout are not part of

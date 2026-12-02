@@ -132,6 +132,12 @@ export interface AuthOptions<
      * organization switch, which keeps the Copilot session alive.
      */
     revokeAppSessions?: (sid: string) => Promise<void>
+    /**
+     * Accept an `http:` redirect URI the plugin's default policy rejects. Since
+     * 1.7.22 the provider refuses `http:` for `web` clients even on loopback,
+     * which is how every app runs locally.
+     */
+    allowInsecureRedirectUri?: (url: URL) => boolean
   }
   captchaSecret?: string
   github?: { clientId: string; clientSecret: string; scope: string[] }
@@ -581,6 +587,9 @@ export function createAuth<TRoles extends Record<string, any>>(
         refreshTokenExpiresIn: oauth.refreshTokenTtlSeconds,
         refreshTokenReuseInterval: oauth.refreshTokenReuseSeconds,
         cachedTrustedClients: oauth.trustedClientIds(),
+        ...(oauth.allowInsecureRedirectUri
+          ? { allowInsecureRedirectUri: oauth.allowInsecureRedirectUri }
+          : {}),
         // Dynamic MCP clients only get the MCP audience. First-party app clients
         // are provisioned with their own resource in #182.
         clientRegistrationDefaultResources: [oauth.mcpResource],

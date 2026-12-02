@@ -20,6 +20,16 @@ instance. Do not register `oauthProvider()` alongside it. It provides:
 MCP remains a protected resource at `MCP_RESOURCE_URL` (default
 `${BETTER_AUTH_URL}/mcp`).
 
+Since Better Auth 1.7.22 the provider rejects every `http:` redirect URI for a
+`web` client, loopback hosts included, and local development serves each app on
+`http://localhost:<port>`. `allowInsecureAppRedirect`
+(`apps/copilot/lib/oauth/clients.ts`) is passed as the provider's
+`allowInsecureRedirectUri` and accepts an `http:` URI only when its origin is one
+of the configured app origins. Production origins are HTTPS, so they never reach
+it; everything else stays on the default policy. Without it the authorize
+endpoint answers `invalid_request` (`Redirect URI must use HTTPS`) and every
+domain-app sign-in fails.
+
 ## Resources and scopes
 
 `apps/copilot/lib/oauth/resources.ts` builds the provider resources from

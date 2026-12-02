@@ -2,19 +2,22 @@ import { headers } from "next/headers"
 import { z } from "zod"
 
 import {
+  conflictingVerifiedDomain,
   discoverIdentityProvider,
+  ssoSignOutUserIds,
   ssoVerificationIdentifier,
 } from "@workspace/auth/sso"
 import { appOrigin } from "@workspace/contracts/server"
 import type { RequestContext } from "@workspace/core/context"
 import { BadRequestError, ValidationError } from "@workspace/core/errors"
-import { can } from "@workspace/core/roles"
+import { can, parseRoles } from "@workspace/core/roles"
 
 import { AUDIT_ACTIONS } from "@/lib/audit/actions"
 import { recordUserAudit } from "@/lib/audit/record"
 import { auth } from "@/lib/auth"
 import { requirePermission } from "@/lib/core/auth-context"
 import { requireEntitlement } from "@/lib/organization/entitlements"
+import { revokeOauthTokensForUsers } from "@/lib/oauth/revoke"
 import { prisma } from "@/lib/prisma"
 
 /**
@@ -183,6 +186,30 @@ function mappingFor(input: SsoProviderInput) {
   return Object.keys(mapping).length > 0 ? mapping : undefined
 }
 
+/**
+ * A verified domain routes to exactly one organization. The plugin resolves a
+ * provider by domain at sign-in and `requiresSso` does the same, so letting a
+ * second organization prove the same domain (or a parent/subdomain of it)
+ * would make both picks arbitrary. `ssoProvider.domain` is only indexed, so
+ * the rule lives here.
+ */
+async function assertDomainExclusive(organizationId: string, domain: string) {
+  const verified = await prisma.ssoProvider.findMany({
+    where: { domainVerified: true, organizationId: { not: organizationId } },
+    select: { domain: true },
+  })
+  const conflict = conflictingVerifiedDomain(
+    domain,
+    verified.map((provider) => provider.domain)
+  )
+  if (conflict) {
+    throw new BadRequestError(
+      `The domain ${conflict} is already verified by another organization.`,
+      { code: "sso_domain_taken", params: { domain: conflict } }
+    )
+  }
+}
+
 /** Create or replace the organization's identity provider. */
 export async function saveSsoProvider(
   ctx: RequestContext,
@@ -203,6 +230,12 @@ export async function saveSsoProvider(
     }),
   ])
   const requestHeaders = await headers()
+
+  // Another organization's verified domain (or a parent of it) would route the
+  // same sign-in addresses; refuse before discovery and the plugin write.
+  if (existing?.domain !== input.domain) {
+    await assertDomainExclusive(ctx.organizationId, input.domain)
+  }
 
   let issuer: string
   let oidcConfig: Record<string, unknown> | undefined
@@ -344,13 +377,23 @@ export async function requestSsoDomainVerification(ctx: RequestContext) {
 export async function verifySsoDomain(ctx: RequestContext) {
   requirePermission(ctx, "organization:update")
   await requireEntitlement(ctx.organizationId, "sso")
+  const provider = await prisma.ssoProvider.findUnique({
+    where: { organizationId: ctx.organizationId },
+    select: { domain: true },
+  })
+  // The TXT record proves control of the domain, not exclusivity: refuse when
+  // another organization verified it first. The plugin answers NOT_FOUND when
+  // there is no provider at all.
+  if (provider?.domain) {
+    await assertDomainExclusive(ctx.organizationId, provider.domain)
+  }
   await callPlugin(async () =>
     auth.api.verifyDomain({
       headers: await headers(),
       body: { providerId: providerIdFor(ctx.organizationId) },
     })
   )
-  const provider = await prisma.ssoProvider.findUnique({
+  const verified = await prisma.ssoProvider.findUnique({
     where: { organizationId: ctx.organizationId },
     select: { domain: true, organization: { select: { name: true } } },
   })
@@ -358,9 +401,28 @@ export async function verifySsoDomain(ctx: RequestContext) {
     action: AUDIT_ACTIONS.organizationSsoDomainVerified,
     entityType: "organization",
     entityId: ctx.organizationId,
-    entityLabel: provider?.organization?.name ?? null,
-    after: { domain: provider?.domain ?? null },
+    entityLabel: verified?.organization?.name ?? null,
+    after: { domain: verified?.domain ?? null },
   })
+}
+
+/**
+ * Enforcement is checked when a session is created, so the sessions opened
+ * with a password before the switch keep working until they expire. Turning
+ * it on therefore signs every non-owner member out: they must come back
+ * through the identity provider. Owners keep theirs — password plus 2FA is
+ * the break-glass path when the provider is down. Domain apps are bound to
+ * the revoked grants, so they drop their sessions on the next refresh.
+ */
+async function signOutMembers(organizationId: string) {
+  const members = await prisma.member.findMany({
+    where: { organizationId },
+    select: { userId: true, role: true },
+  })
+  const userIds = ssoSignOutUserIds(members, parseRoles)
+  if (userIds.length === 0) return
+  await revokeOauthTokensForUsers(userIds)
+  await prisma.session.deleteMany({ where: { userId: { in: userIds } } })
 }
 
 export async function setSsoEnforced(ctx: RequestContext, enforced: boolean) {
@@ -379,12 +441,12 @@ export async function setSsoEnforced(ctx: RequestContext, enforced: boolean) {
     }
   }
 
-  await prisma.$transaction(async (tx) => {
+  const changed = await prisma.$transaction(async (tx) => {
     const before = await tx.organization.findUniqueOrThrow({
       where: { id: ctx.organizationId },
       select: { name: true, ssoEnforced: true },
     })
-    if (before.ssoEnforced === enforced) return
+    if (before.ssoEnforced === enforced) return false
     await tx.organization.update({
       where: { id: ctx.organizationId },
       data: { ssoEnforced: enforced },
@@ -401,5 +463,8 @@ export async function setSsoEnforced(ctx: RequestContext, enforced: boolean) {
       },
       tx
     )
+    return true
   })
+
+  if (changed && enforced) await signOutMembers(ctx.organizationId)
 }

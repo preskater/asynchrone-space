@@ -20,6 +20,7 @@ import {
 import { parseRoles } from "@workspace/organization/roles"
 import { prisma } from "./prisma"
 import { buildOAuthClaims, twoFactorEnrollmentRequired } from "./oauth/claims"
+import { allowInsecureAppRedirect } from "./oauth/clients"
 import {
   ACCESS_TOKEN_TTL_SECONDS,
   MCP_RESOURCE,
@@ -129,6 +130,7 @@ export const auth = createAuth({
     revokeForSession: revokeOauthTokensForSession,
     revokeForUser: revokeOauthTokensForUser,
     revokeAppSessions,
+    allowInsecureRedirectUri: allowInsecureAppRedirect,
   },
   captchaSecret: process.env.TURNSTILE_SECRET_KEY,
   github: githubOauth,

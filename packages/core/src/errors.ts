@@ -17,6 +17,7 @@ export type ServiceErrorCode =
   | "sso_provider_invalid"
   | "sso_domain_unverified"
   | "sso_domain_verification_failed"
+  | "sso_domain_taken"
   | "trial_not_eligible"
   | "trial_already_used"
   | "trial_email_unverified"

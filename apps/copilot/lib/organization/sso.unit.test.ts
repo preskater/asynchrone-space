@@ -1,13 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const prisma = vi.hoisted(() => ({
-  ssoProvider: { findUnique: vi.fn() },
+  ssoProvider: { findUnique: vi.fn(), findMany: vi.fn() },
   organization: {
     findUnique: vi.fn(),
     findUniqueOrThrow: vi.fn(),
     update: vi.fn(),
   },
   verification: { findFirst: vi.fn() },
+  member: { findMany: vi.fn() },
+  session: { deleteMany: vi.fn() },
   $transaction: vi.fn(),
 }))
 const api = vi.hoisted(() => ({
@@ -19,10 +21,12 @@ const api = vi.hoisted(() => ({
 }))
 const requireEntitlement = vi.hoisted(() => vi.fn())
 const recordUserAudit = vi.hoisted(() => vi.fn())
+const revokeOauthTokensForUsers = vi.hoisted(() => vi.fn())
 
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }))
 vi.mock("@/lib/prisma", () => ({ prisma }))
 vi.mock("@/lib/auth", () => ({ auth: { api } }))
+vi.mock("@/lib/oauth/revoke", () => ({ revokeOauthTokensForUsers }))
 vi.mock("@/lib/core/auth-context", () => ({
   requirePermission: (ctx: { roles: string[] }) => {
     if (!ctx.roles.includes("admin")) throw new Error("forbidden")
@@ -50,6 +54,7 @@ import {
   saveSsoProvider,
   setSsoEnforced,
   ssoProviderInputSchema,
+  verifySsoDomain,
 } from "./sso"
 
 const admin = {
@@ -75,6 +80,8 @@ beforeEach(() => {
     name: "Corp",
     ssoEnforced: false,
   })
+  prisma.ssoProvider.findMany.mockResolvedValue([])
+  prisma.member.findMany.mockResolvedValue([])
   prisma.$transaction.mockImplementation(async (run) => run(prisma))
 })
 
@@ -175,6 +182,43 @@ describe("saveSsoProvider", () => {
       data: { ssoEnforced: false },
     })
   })
+
+  it("refuses a domain another organization already verified", async () => {
+    prisma.ssoProvider.findUnique.mockResolvedValue(null)
+    prisma.ssoProvider.findMany.mockResolvedValue([{ domain: "corp.com" }])
+
+    await expect(saveSsoProvider(admin, oidc)).rejects.toMatchObject({
+      code: "sso_domain_taken",
+      params: { domain: "corp.com" },
+    })
+    expect(api.registerSSOProvider).not.toHaveBeenCalled()
+  })
+
+  it("lets an organization keep its own verified domain", async () => {
+    prisma.ssoProvider.findUnique.mockResolvedValue({
+      domain: "corp.com",
+      oidcConfig: JSON.stringify({ clientSecret: "kept" }),
+      samlConfig: null,
+    })
+
+    await saveSsoProvider(admin, { ...oidc, clientSecret: "" })
+
+    expect(prisma.ssoProvider.findMany).not.toHaveBeenCalled()
+    expect(api.updateSSOProvider).toHaveBeenCalled()
+  })
+})
+
+describe("verifySsoDomain", () => {
+  it("refuses a domain verified by another organization", async () => {
+    prisma.ssoProvider.findUnique.mockResolvedValue({ domain: "corp.com" })
+    prisma.ssoProvider.findMany.mockResolvedValue([{ domain: "eu.corp.com" }])
+
+    await expect(verifySsoDomain(admin)).rejects.toMatchObject({
+      code: "sso_domain_taken",
+      params: { domain: "eu.corp.com" },
+    })
+    expect(api.verifyDomain).not.toHaveBeenCalled()
+  })
 })
 
 describe("setSsoEnforced", () => {
@@ -201,5 +245,33 @@ describe("setSsoEnforced", () => {
 
   it("is refused to members without the capability", async () => {
     await expect(setSsoEnforced(member, false)).rejects.toThrow("forbidden")
+  })
+
+  it("signs out every member except owners when enforcement turns on", async () => {
+    prisma.ssoProvider.findUnique.mockResolvedValue({ domainVerified: true })
+    prisma.member.findMany.mockResolvedValue([
+      { userId: "u1", role: "member" },
+      { userId: "u2", role: "admin,owner" },
+    ])
+
+    await setSsoEnforced(admin, true)
+
+    expect(revokeOauthTokensForUsers).toHaveBeenCalledWith(["u1"])
+    expect(prisma.session.deleteMany).toHaveBeenCalledWith({
+      where: { userId: { in: ["u1"] } },
+    })
+  })
+
+  it("leaves the sessions alone when enforcement is already on", async () => {
+    prisma.ssoProvider.findUnique.mockResolvedValue({ domainVerified: true })
+    prisma.organization.findUniqueOrThrow.mockResolvedValue({
+      name: "Corp",
+      ssoEnforced: true,
+    })
+
+    await setSsoEnforced(admin, true)
+
+    expect(prisma.member.findMany).not.toHaveBeenCalled()
+    expect(prisma.session.deleteMany).not.toHaveBeenCalled()
   })
 })

@@ -123,5 +123,6 @@
   "feedbackProjectRequired": "Liez d’abord la version à un projet.",
   "ssoProviderInvalid": "Le fournisseur d'identité n'a pas pu être enregistré : {reason}",
   "ssoDomainUnverified": "Vérifiez le domaine avant d'imposer l'authentification unique.",
-  "ssoDomainVerificationFailed": "L'enregistrement DNS est introuvable pour l'instant. La propagation DNS peut prendre du temps ; réessayez plus tard."
+  "ssoDomainVerificationFailed": "L'enregistrement DNS est introuvable pour l'instant. La propagation DNS peut prendre du temps ; réessayez plus tard.",
+  "ssoDomainTaken": "Le domaine {domain} est déjà vérifié par une autre organisation."
 }

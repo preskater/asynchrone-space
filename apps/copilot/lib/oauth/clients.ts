@@ -1,5 +1,6 @@
 import {
   APP_USER_SCOPES,
+  CUSTOMER_APP_KEYS,
   SERVICE_SCOPES,
   internalAudience,
   oauthClient,
@@ -166,4 +167,22 @@ export function buildOAuthClientManifest(): OAuthClientManifestEntry[] {
 
 export function manifestClientKeys(): string[] {
   return buildOAuthClientManifest().map((entry) => entry.clientId)
+}
+
+/**
+ * Since 1.7.22 the provider refuses every `http:` redirect for a `web` client,
+ * loopback hosts included, and local development serves each app on
+ * `http://localhost:<port>`. Accept exactly a configured app origin — the
+ * plugin still requires the requested URI to be registered for the client —
+ * and leave everything else HTTPS-only: production origins never match.
+ */
+export function allowInsecureAppRedirect(url: URL): boolean {
+  if (url.protocol !== "http:" || url.username || url.password) return false
+  return CUSTOMER_APP_KEYS.some((key) => {
+    try {
+      return new URL(appOrigin(key)).origin === url.origin
+    } catch {
+      return false
+    }
+  })
 }

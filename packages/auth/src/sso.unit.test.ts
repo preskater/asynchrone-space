@@ -1,10 +1,14 @@
 import { describe, expect, it, vi } from "vitest"
 
 import {
+  conflictingVerifiedDomain,
   isPublicHttpsUrl,
   isSsoSessionPath,
   requiresSso,
+  SSO_MANAGEMENT_PATHS,
   ssoDomainCandidates,
+  ssoDomainsOverlap,
+  ssoSignOutUserIds,
   type SsoPolicyDb,
 } from "./sso"
 
@@ -63,6 +67,62 @@ describe("isSsoSessionPath", () => {
     expect(isSsoSessionPath("/sso/saml2/callback/acme")).toBe(true)
     expect(isSsoSessionPath("/sign-in/email")).toBe(false)
     expect(isSsoSessionPath(undefined)).toBe(false)
+  })
+
+  it("only exempts routes whose management calls the before hook refuses", () => {
+    // The exemption is safe because everything the plugin exposes under the
+    // prefix is either refused over HTTP or a callback. A management path
+    // outside the prefix (or an unexpected callback outside it) breaks that.
+    for (const path of SSO_MANAGEMENT_PATHS) {
+      expect(isSsoSessionPath(path)).toBe(true)
+    }
+  })
+})
+
+describe("ssoDomainsOverlap", () => {
+  it("treats a domain and its subdomains as the same audience", () => {
+    expect(ssoDomainsOverlap("corp.com", "corp.com")).toBe(true)
+    expect(ssoDomainsOverlap("corp.com", "eu.corp.com")).toBe(true)
+    expect(ssoDomainsOverlap("eu.corp.com", "corp.com")).toBe(true)
+  })
+
+  it("compares whole labels, not string suffixes", () => {
+    expect(ssoDomainsOverlap("corp.com", "notcorp.com")).toBe(false)
+    expect(ssoDomainsOverlap("corp.com", "corp.co")).toBe(false)
+    expect(ssoDomainsOverlap("corp.com", "corp.com.evil.com")).toBe(false)
+  })
+
+  it("checks every comma-separated domain of a provider", () => {
+    expect(ssoDomainsOverlap("corp.com,acme.io", "acme.io")).toBe(true)
+    expect(ssoDomainsOverlap("corp.com,acme.io", "globex.com")).toBe(false)
+  })
+})
+
+describe("conflictingVerifiedDomain", () => {
+  it("names the verified domain that would route the same addresses", () => {
+    expect(conflictingVerifiedDomain("eu.corp.com", ["acme.io"])).toBeNull()
+    expect(
+      conflictingVerifiedDomain("eu.corp.com", ["acme.io", "corp.com"])
+    ).toBe("corp.com")
+  })
+})
+
+describe("ssoSignOutUserIds", () => {
+  const parseRoles = (role: string | null | undefined) =>
+    (role ?? "").split(",").filter(Boolean)
+
+  it("signs out everyone except owners, once each", () => {
+    expect(
+      ssoSignOutUserIds(
+        [
+          { userId: "u1", role: "member" },
+          { userId: "u2", role: "admin,owner" },
+          { userId: "u3", role: "owner" },
+          { userId: "u1", role: "admin" },
+        ],
+        parseRoles
+      )
+    ).toEqual(["u1"])
   })
 })
 

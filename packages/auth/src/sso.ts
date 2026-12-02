@@ -57,9 +57,17 @@ export function discoverIdentityProvider(issuer: string) {
   return discoverOIDCConfig({ issuer, isTrustedOrigin: isPublicHttpsUrl })
 }
 
-/** A session created by the SSO callbacks (OIDC or SAML). */
+/** Every `sso` plugin route, callbacks and management calls alike. */
+export const SSO_ROUTE_PREFIX = "/sso/"
+
+/**
+ * A session created by the SSO callbacks (OIDC or SAML). Management calls
+ * ({@link SSO_MANAGEMENT_PATHS}) are refused by the `before` hook and never
+ * reach session creation, which is why the whole prefix may skip SSO-only
+ * enforcement: what is left under it are provider callbacks.
+ */
 export function isSsoSessionPath(path: string | undefined): boolean {
-  return path?.startsWith("/sso/") ?? false
+  return path?.startsWith(SSO_ROUTE_PREFIX) ?? false
 }
 
 /**
@@ -71,6 +79,62 @@ export function ssoDomainCandidates(email: string): string[] {
   if (!domain) return []
   const labels = domain.split(".")
   return labels.slice(0, -1).map((_, index) => labels.slice(index).join("."))
+}
+
+/** A provider may list several comma-separated domains. */
+function providerDomains(value: string): string[] {
+  return value
+    .split(",")
+    .map((domain) => domain.trim().toLowerCase())
+    .filter(Boolean)
+}
+
+function coversDomain(parent: string, child: string): boolean {
+  return child === parent || child.endsWith(`.${parent}`)
+}
+
+/**
+ * Whether two provider domains route the same email addresses: they are equal,
+ * or one is a parent of the other (a provider for `corp.com` also serves
+ * `eu.corp.com`, see {@link ssoDomainCandidates}).
+ */
+export function ssoDomainsOverlap(a: string, b: string): boolean {
+  return providerDomains(a).some((left) =>
+    providerDomains(b).some(
+      (right) => coversDomain(left, right) || coversDomain(right, left)
+    )
+  )
+}
+
+/**
+ * The verified domain that would route the same addresses as `domain`.
+ *
+ * A verified domain must belong to exactly one organization: the plugin's
+ * sign-in routing and {@link requiresSso} both resolve a provider by domain,
+ * so two organizations proving it would leave both with an arbitrary match.
+ */
+export function conflictingVerifiedDomain(
+  domain: string,
+  verifiedDomains: readonly string[]
+): string | null {
+  return (
+    verifiedDomains.find((other) => ssoDomainsOverlap(domain, other)) ?? null
+  )
+}
+
+/**
+ * Members who must lose their existing sessions when an organization turns
+ * SSO-only on: everyone except owners, whose password plus 2FA stays the
+ * break-glass path if the identity provider is unavailable.
+ */
+export function ssoSignOutUserIds(
+  members: readonly { userId: string; role: string }[],
+  parseRoles: (role: string | null | undefined) => readonly string[]
+): string[] {
+  const userIds = members
+    .filter((member) => !parseRoles(member.role).includes("owner"))
+    .map((member) => member.userId)
+  return [...new Set(userIds)]
 }
 
 export interface SsoPolicyOrganization {

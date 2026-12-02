@@ -1,7 +1,7 @@
 import { SERVICE_SCOPES } from "@workspace/contracts"
 import { describe, expect, it } from "vitest"
 
-import { buildOAuthClientManifest } from "./clients"
+import { buildOAuthClientManifest, allowInsecureAppRedirect } from "./clients"
 
 const manifest = buildOAuthClientManifest()
 const byKey = new Map(manifest.map((entry) => [entry.key, entry]))
@@ -69,5 +69,34 @@ describe("OAuth client manifest", () => {
       clientIdEnv: "FILES_OAUTH_CLIENT_ID",
       clientSecretEnv: "FILES_OAUTH_CLIENT_SECRET",
     })
+  })
+})
+
+describe("allowInsecureAppRedirect", () => {
+  it("accepts an http redirect only for a configured app origin", () => {
+    expect(
+      allowInsecureAppRedirect(
+        new URL("http://localhost:3004/api/auth/callback")
+      )
+    ).toBe(true)
+    expect(
+      allowInsecureAppRedirect(new URL("http://localhost:9999/callback"))
+    ).toBe(false)
+    expect(
+      allowInsecureAppRedirect(new URL("http://projects.example.com/callback"))
+    ).toBe(false)
+  })
+
+  it("leaves https and credentialed URIs to the plugin's policy", () => {
+    expect(
+      allowInsecureAppRedirect(
+        new URL("https://projects.copilot.asynchrone.space/api/auth/callback")
+      )
+    ).toBe(false)
+    expect(
+      allowInsecureAppRedirect(
+        new URL("http://user:pass@localhost:3004/api/auth/callback")
+      )
+    ).toBe(false)
   })
 })

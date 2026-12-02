@@ -98,6 +98,7 @@ const CODE_KEYS: Record<string, string> = {
   sso_provider_invalid: "ssoProviderInvalid",
   sso_domain_unverified: "ssoDomainUnverified",
   sso_domain_verification_failed: "ssoDomainVerificationFailed",
+  sso_domain_taken: "ssoDomainTaken",
   account_impersonated: "accountImpersonated",
 }
 
